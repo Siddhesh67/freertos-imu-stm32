@@ -31,6 +31,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include "imu_dma.h"
+#include "acq_timebase.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -59,7 +61,7 @@ typedef struct {
 #define ACCEL_XOUT_H        0x3B
 #define ACCEL_CONFIG        0x1C
 #define GYRO_CONFIG         0x1B
-#define DT                  0.01f       // 10ms task period
+#define DT (1.0f / (float)ACQ_RATE_HZ)   /* 0.002f at 500 Hz */
 #define RAD_TO_DEG          57.295779513f
 #define MAX_TASKS           10
 /* USER CODE END PD */
@@ -87,7 +89,6 @@ extern TIM_HandleTypeDef htim2;
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
 static void MPU6050_Init(void);
-static void MPU6050_Read(IMU_RawData_t *data);
 static float Kalman_Update(KalmanFilter_t *kf, float newAngle, float newRate);
 static void Kalman_Init(KalmanFilter_t *kf);
 
@@ -111,17 +112,6 @@ static void MPU6050_Init(void) {
     // Accel: +-2g, Gyro: +-250 deg/s
     HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, ACCEL_CONFIG, 1, &data, 1, 100);
     HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, GYRO_CONFIG,  1, &data, 1, 100);
-}
-
-static void MPU6050_Read(IMU_RawData_t *data) {
-    uint8_t buf[14];
-    HAL_I2C_Mem_Read(&hi2c1, MPU6050_ADDR, ACCEL_XOUT_H, 1, buf, 14, 100);
-    data->ax = (int16_t)(buf[0]  << 8 | buf[1]);
-    data->ay = (int16_t)(buf[2]  << 8 | buf[3]);
-    data->az = (int16_t)(buf[4]  << 8 | buf[5]);
-    data->gx = (int16_t)(buf[8]  << 8 | buf[9]);
-    data->gy = (int16_t)(buf[10] << 8 | buf[11]);
-    data->gz = (int16_t)(buf[12] << 8 | buf[13]);
 }
 
 /* ============================================================
@@ -170,17 +160,23 @@ static float Kalman_Update(KalmanFilter_t *kf, float newAngle, float newRate) {
  * Sends raw data to xRawDataQueue
  * ============================================================ */
 void Task_IMU_Read(void *argument) {
-    IMU_RawData_t rawData;
-    TickType_t xLastWakeTime = xTaskGetTickCount();
-    const TickType_t xPeriod = pdMS_TO_TICKS(10);
+    IMU_RawData_t raw;
+    imu_sample_t  s;
+
+    /* Hardware now paces acquisition. TIM3 fires, DMA moves the
+     * 14-byte burst, the completion ISR notifies this task. */
+    imu_dma_init(xTaskGetCurrentTaskHandle());
 
     for (;;) {
-        MPU6050_Read(&rawData);
-        xQueueOverwrite(xRawDataQueue, &rawData);
-        vTaskDelayUntil(&xLastWakeTime, xPeriod);
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        imu_dma_get(&s);
+        raw.ax = s.ax;  raw.ay = s.ay;  raw.az = s.az;
+        raw.gx = s.gx;  raw.gy = s.gy;  raw.gz = s.gz;
+
+        xQueueOverwrite(xRawDataQueue, &raw);
     }
 }
-
 /* ============================================================
  * TASK 2: Kalman Filter (Priority 3)
  * Receives raw IMU data, applies Kalman filter
@@ -249,6 +245,22 @@ void Task_UART_Print(void *argument) {
                         uxTaskGetStackHighWaterMark(xUARTTaskHandle),
                         uxTaskGetStackHighWaterMark(xLEDTaskHandle));
                     HAL_UART_Transmit(&huart2, (uint8_t*)buf, strlen(buf), 100);
+
+                    // Acquisition rate, measured from completed transfers
+                    static uint32_t lastOk = 0, lastTick = 0;
+                    uint32_t nowOk   = imu_dma_completed();
+                    uint32_t nowTick = xTaskGetTickCount();
+                    if (nowTick != lastTick) {
+                        snprintf(buf, sizeof(buf),
+                            "--- ACQ %lu Hz over %lu ms (ok:%lu ovr:%lu err:%lu) ---\r\n",
+                            (unsigned long)((nowOk - lastOk) * 1000UL / (nowTick - lastTick)),
+                            (unsigned long)(nowTick - lastTick),
+                            (unsigned long)nowOk,
+                            (unsigned long)imu_dma_overruns(),
+                            (unsigned long)imu_dma_errors());
+                        HAL_UART_Transmit(&huart2, (uint8_t*)buf, strlen(buf), 100);
+                    }
+                    lastOk = nowOk; lastTick = nowTick;
 
                     // CPU usage per task
                     const char *cpuHeader = "--- CPU Usage ---\r\n";
