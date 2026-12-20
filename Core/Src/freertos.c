@@ -23,6 +23,7 @@
 #include "task.h"
 #include "main.h"
 
+/* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "cmsis_os.h"
 #include "queue.h"
@@ -96,6 +97,7 @@ void Task_UART_Print(void *argument);
 void Task_LED_Blink(void *argument);
 /* USER CODE END FunctionPrototypes */
 
+/* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
 
 /* ============================================================
@@ -312,3 +314,4 @@ void MX_FREERTOS_Init(void) {
 }
 
 /* USER CODE END Application */
+

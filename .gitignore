@@ -1,0 +1,8 @@
+Debug/
+EWARM/
+.settings/
+.cproject
+.project
+.osx.project
+.mxproject
+*.launch
