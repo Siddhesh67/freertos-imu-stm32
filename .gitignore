@@ -6,3 +6,4 @@ EWARM/
 .osx.project
 .mxproject
 *.launch
+build/

@@ -1,0 +1,63 @@
+name: build
+
+# Runs on every push and every pull request to main.
+# The point is not just "it compiles": a failing build here means a
+# fresh clone is broken for anyone who does not have STM32CubeIDE,
+# which is the state this repo was in before the root Makefile existed.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    name: arm-none-eabi-gcc
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install ARM toolchain
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: '13.2.Rel1'
+
+      - name: Toolchain version
+        run: arm-none-eabi-gcc --version
+
+      # Release first: this is the honest flash/RAM figure, because
+      # Debug compiles at -O0 and reports a much larger image.
+      - name: Build (Release, -Os)
+        run: make
+
+      - name: Build (Debug, -O0)
+        run: |
+          make clean
+          make DEBUG=1
+
+      # Fails the build if the image would not fit the part.
+      # STM32F401RE: 512 KB flash, 96 KB SRAM.
+      - name: Check it fits on the part
+        run: |
+          make clean && make
+          read TEXT DATA BSS <<< $(arm-none-eabi-size build/freertos_imu.elf | awk 'NR==2 {print $1, $2, $3}')
+          FLASH=$((TEXT + DATA))
+          RAM=$((DATA + BSS))
+          echo "Flash: ${FLASH} bytes of 524288"
+          echo "RAM:   ${RAM} bytes of 98304"
+          if [ "$FLASH" -gt 524288 ]; then echo "::error::image exceeds flash"; exit 1; fi
+          if [ "$RAM"   -gt  98304 ]; then echo "::error::static RAM exceeds SRAM"; exit 1; fi
+
+      - name: Upload artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: freertos_imu-release
+          path: |
+            build/freertos_imu.elf
+            build/freertos_imu.bin
+            build/freertos_imu.map
+          if-no-files-found: error

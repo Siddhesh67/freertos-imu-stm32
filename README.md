@@ -1,4 +1,5 @@
 # FreeRTOS Multi-Task IMU Data Acquisition System
+![build](https://github.com/Siddhesh67/freertos-imu-stm32/actions/workflows/build.yml/badge.svg)
 **Platform:** STM32 Nucleo F401RE | **RTOS:** FreeRTOS 10.3.1 | **Language:** C
 
 A production-grade embedded firmware implementing a real-time multi-task sensor fusion system using FreeRTOS on the STM32F401RE microcontroller.
