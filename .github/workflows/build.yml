@@ -52,6 +52,19 @@ jobs:
           if [ "$FLASH" -gt 524288 ]; then echo "::error::image exceeds flash"; exit 1; fi
           if [ "$RAM"   -gt  98304 ]; then echo "::error::static RAM exceeds SRAM"; exit 1; fi
 
+      - name: Static analysis (cppcheck)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
+          cppcheck --enable=warning,portability --error-exitcode=1 \
+                   --suppress=missingInclude --inline-suppr \
+                   -ICore/Inc Core/Src
+
+      # Compiles and runs the Kalman filter on the runner. Checks the
+      # covariance stays symmetric, the bias is learned, and the output
+      # tracks an independent reference implementation.
+      - name: Unit tests (host)
+        run: make test
+
       - name: Upload artefacts
         uses: actions/upload-artifact@v4
         with:

@@ -33,6 +33,7 @@
 #include <math.h>
 #include "imu_dma.h"
 #include "acq_timebase.h"
+#include "kalman.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -46,12 +47,6 @@ typedef struct {
     float roll;
     float pitch;
 } IMU_Angles_t;
-
-typedef struct {
-    float angle;
-    float bias;
-    float P[2][2];
-} KalmanFilter_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -89,8 +84,6 @@ extern TIM_HandleTypeDef htim2;
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
 static void MPU6050_Init(void);
-static float Kalman_Update(KalmanFilter_t *kf, float newAngle, float newRate);
-static void Kalman_Init(KalmanFilter_t *kf);
 
 void Task_IMU_Read(void *argument);
 void Task_Kalman_Filter(void *argument);
@@ -112,46 +105,6 @@ static void MPU6050_Init(void) {
     // Accel: +-2g, Gyro: +-250 deg/s
     HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, ACCEL_CONFIG, 1, &data, 1, 100);
     HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, GYRO_CONFIG,  1, &data, 1, 100);
-}
-
-/* ============================================================
- * Kalman Filter
- * ============================================================ */
-static void Kalman_Init(KalmanFilter_t *kf) {
-    kf->angle  = 0.0f;
-    kf->bias   = 0.0f;
-    kf->P[0][0] = 0.0f;
-    kf->P[0][1] = 0.0f;
-    kf->P[1][0] = 0.0f;
-    kf->P[1][1] = 0.0f;
-}
-
-static float Kalman_Update(KalmanFilter_t *kf, float newAngle, float newRate) {
-    const float Q_angle   = 0.001f;
-    const float Q_bias    = 0.003f;
-    const float R_measure = 0.03f;
-
-    // Predict
-    float rate = newRate - kf->bias;
-    kf->angle += DT * rate;
-    kf->P[0][0] += DT * (DT * kf->P[1][1] - kf->P[0][1] - kf->P[1][0] + Q_angle);
-    kf->P[0][1] -= DT * kf->P[1][1];
-    kf->P[1][0] -= DT * kf->P[1][1];
-    kf->P[1][1] += Q_bias * DT;
-
-    // Update
-    float S  = kf->P[0][0] + R_measure;
-    float K0 = kf->P[0][0] / S;
-    float K1 = kf->P[1][0] / S;
-    float y  = newAngle - kf->angle;
-    kf->angle += K0 * y;
-    kf->bias  += K1 * y;
-    kf->P[0][0] -= K0 * kf->P[0][0];
-    kf->P[0][1] -= K0 * kf->P[0][1];
-    kf->P[1][0] -= K1 * kf->P[0][0];
-    kf->P[1][1] -= K1 * kf->P[0][1];
-
-    return kf->angle;
 }
 
 /* ============================================================
@@ -201,8 +154,8 @@ void Task_Kalman_Filter(void *argument) {
             float accel_roll  = atan2f(ay, az) * RAD_TO_DEG;
             float accel_pitch = atan2f(-ax, sqrtf(ay*ay + az*az)) * RAD_TO_DEG;
 
-            angles.roll  = Kalman_Update(&kf_roll,  accel_roll,  gx);
-            angles.pitch = Kalman_Update(&kf_pitch, accel_pitch, gy);
+            angles.roll  = Kalman_Update(&kf_roll,  accel_roll,  gx, DT);
+            angles.pitch = Kalman_Update(&kf_pitch, accel_pitch, gy, DT);
 
             xQueueOverwrite(xAnglesQueue, &angles);
         }

@@ -118,9 +118,23 @@ size: $(BUILD_DIR)/$(TARGET).elf
 	@echo "--- size ($(if $(DEBUG),Debug -O0,Release -Os)) ---"
 	@$(SZ) $<
 
+# ---- host unit tests ------------------------------------------------
+# The Kalman filter has no HAL, FreeRTOS or CMSIS dependency, so it
+# compiles and runs natively. This is what lets CI check correctness
+# rather than only that the firmware builds.
+TEST_DIR    := tests
+HOST_CC     := cc
+HOST_CFLAGS := -std=c11 -Wall -Wextra -O1 -g -ICore/Inc
+
+test: $(BUILD_DIR)/test_kalman
+	@./$(BUILD_DIR)/test_kalman
+
+$(BUILD_DIR)/test_kalman: $(TEST_DIR)/test_kalman.c Core/Src/kalman.c Core/Inc/kalman.h | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) $(TEST_DIR)/test_kalman.c Core/Src/kalman.c -lm -o $@
+
 clean:
 	rm -rf $(BUILD_DIR)
 
 -include $(wildcard $(BUILD_DIR)/*.d)
 
-.PHONY: all clean size
+.PHONY: all clean size test
