@@ -7,7 +7,8 @@
   *
   * Features:
   *   - 4 concurrent FreeRTOS tasks with assigned priorities
-  *   - MPU6050 IMU read over I2C at 100Hz
+  *   - MPU6050 IMU read over I2C by DMA, paced by TIM3 (configured for
+  *     500 Hz, see ACQ_RATE_HZ in acq_timebase.h)
   *   - Kalman filter for roll/pitch estimation
   *   - Thread-safe UART output using mutex
   *   - Inter-task communication via queues
@@ -109,7 +110,8 @@ static void MPU6050_Init(void) {
 
 /* ============================================================
  * TASK 1: IMU Read (Priority 4 - Highest)
- * Reads MPU6050 over I2C every 10ms (100Hz)
+ * Notification-driven: blocks until the DMA completion callback
+ * signals that a TIM3-triggered MPU6050 burst read has finished
  * Sends raw data to xRawDataQueue
  * ============================================================ */
 void Task_IMU_Read(void *argument) {
